@@ -19,6 +19,10 @@ let isSpectator = false;       // true when watching a game as spectator
 let lastRoundOverData = null;  // stored so we can re-render overlay on room-update
 let currentOverlayType = null; // 'round-over' | 'game-over' | null
 let gameOverCountdown = null;  // interval id for game-over auto-redirect countdown
+let passNextUsed = false;      // Pass Next Turn: can only be used once per trick
+let cardPlayCount = 0;         // Total cards played this turn (for effect intensity)
+let turnPlayCount = 0;         // Number of plays in the current trick (for effect intensity)
+let currentSortMode = 'value'; // 'value' | 'pairs' | 'sequence'
 
 const SUITS = ['S', 'C', 'D', 'H'];
 const RANKS = ['3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2'];
@@ -40,7 +44,9 @@ function init() {
   getEl('btn-leave-game').onclick = leaveGame;
 
   getEl('btn-copy-game').onclick = async () => {
-    const url = `${window.location.protocol}//${window.location.hostname}:${window.location.port}/?room=${myCode}`;
+    const port = window.location.port;
+    const host = window.location.hostname + (port && port !== '80' && port !== '443' ? `:${port}` : '');
+    const url = `${window.location.protocol}//${host}/?room=${myCode}`;
     try {
       await navigator.clipboard.writeText(url);
       const btn = getEl('btn-copy-game');
@@ -48,7 +54,8 @@ function init() {
       btn.textContent = '✅ Copied!';
       setTimeout(() => { btn.textContent = originalText; }, 2000);
     } catch (err) {
-      console.error('Failed to copy', err);
+      // Fallback for iOS/non-secure context
+      prompt('Copy this invite link:', url);
     }
   };
 
@@ -104,9 +111,26 @@ function init() {
 
 // ─── Socket Events ────────────────────────────────────────────────────────────
 socket.on('game-state', (state) => {
+  const prevTurn = gameState && gameState.currentTurn;
   gameState = state;
   roomData = state.room;
   suggestionIndex = 0;
+
+  // If it just became our turn AND passNextUsed is active, auto-pass
+  if (state.currentTurn === myId && passNextUsed && prevTurn !== myId) {
+    passNextUsed = false;
+    const btn = getEl('btn-pass-next');
+    if (btn) { btn.disabled = false; btn.classList.remove('pass-next-used'); btn.title = 'Pass Next Turn (once)'; }
+    // Auto pass after short delay so state is rendered first
+    setTimeout(() => {
+      if (isMyTurnNow() && gameState && gameState.table) {
+        pass();
+        showToast('⏭️ Auto-passed your turn (Pass Next Turn)', '');
+      }
+    }, 200);
+    return;
+  }
+
   renderGameState();
 });
 
@@ -127,10 +151,16 @@ socket.on('game-started', (data) => {
   lastLogLength = 0;
   currentOverlayType = null;
   lastRoundOverData = null;
+  passNextUsed = false;
+  cardPlayCount = 0;
+  turnPlayCount = 0;
   if (gameOverCountdown) { clearInterval(gameOverCountdown); gameOverCountdown = null; }
   hideOverlay();
   getEl('log-entries').innerHTML = '';
   updateLogBadge(0);
+  // Reset pass next btn
+  const btnPassNext = getEl('btn-pass-next');
+  if (btnPassNext) { btnPassNext.disabled = false; btnPassNext.classList.remove('pass-next-used'); }
 
   const saved = localStorage.getItem('tl_room');
   if (saved) {
@@ -415,34 +445,45 @@ function renderTable(table, players) {
     : '';
 
   if (!tableKey) {
-    // Table is empty — only clear DOM if it wasn't already empty
     if (lastTableKey !== '') {
       cardsEl.innerHTML = '';
       lastTableKey = '';
+      // Reset effect level when trick ends
+      if (window.FX) window.FX.resetEffectLevel();
+      turnPlayCount = 0;
     }
     labelEl.textContent = 'Empty Table';
     infoEl.textContent = '— Play any combination —';
     return;
   }
 
-  // Always update label and who played
   labelEl.textContent = comboLabel(table.type, table);
   const player = players && players.find(p => p.id === table.playerId);
   infoEl.textContent = player ? `Played by ${player.name}` : '';
 
-  // Only rebuild card elements when the table actually changed
   if (tableKey === lastTableKey) return;
   lastTableKey = tableKey;
+  turnPlayCount++;
 
   cardsEl.innerHTML = '';
   table.cards.forEach(c => cardsEl.appendChild(createCardEl(c, false)));
 
-  // Phase 1: Cinematic FX on Table Play
+  // Progressive VFX
   if (window.FX) {
-    if (table.type === 'quad' || table.type === 'double-sequence') {
-      window.FX.screenShake('heavy');
-      window.FX.flashChop();
-    }
+    const cardCount = table.cards ? table.cards.length : 1;
+    // Detect chop: this play beat a 2 (chop heo) or a stack of 2s
+    const prevTableWasSingle2 = gameState && gameState.trickHistory && gameState.trickHistory.length > 0
+      ? (() => { const last = gameState.trickHistory[gameState.trickHistory.length - 1]; return last && last.type === 'single' && last.cards && last.cards[0] && last.cards[0].rank === '2'; })()
+      : false;
+    const prevTableWasPair2 = gameState && gameState.trickHistory && gameState.trickHistory.length > 0
+      ? (() => { const last = gameState.trickHistory[gameState.trickHistory.length - 1]; return last && (last.type === 'pair' || last.type === 'triple') && last.cards && last.cards[0] && last.cards[0].rank === '2'; })()
+      : false;
+
+    const isChop = prevTableWasSingle2 && (table.type === 'quad' || table.type === 'double-sequence');
+    const isChopStack = prevTableWasPair2 && table.type === 'double-sequence';
+
+    window.FX.playEffect(cardCount, isChop, isChopStack);
+
     setTimeout(() => {
       window.FX.cardFlyIn(cardsEl.querySelectorAll('.playing-card'));
     }, 10);
@@ -567,9 +608,58 @@ function closeLogPanel() {
 }
 
 // ─── Hand Interaction ───────────────────────────────────────────────────────────
+// ─── Sort Helpers (3 modes) ───────────────────────────────────────────────────
+function sortHandByValue(hand) {
+  return [...hand].sort((a, b) => cardValue(a) - cardValue(b));
+}
+
+function sortHandByPairs(hand) {
+  // Group by rank, sort groups: pairs/triples/quads first, then singles; within groups by value
+  const byRank = {};
+  hand.forEach(c => { (byRank[c.rank] = byRank[c.rank] || []).push(c); });
+  const groups = Object.values(byRank).sort((a, b) => {
+    if (b.length !== a.length) return b.length - a.length; // bigger groups first
+    return cardValue(a[0]) - cardValue(b[0]);
+  });
+  return groups.flat().map(c => c);
+}
+
+function sortHandBySequence(hand) {
+  // Try to find sequences; put sequence cards first then leftovers
+  const sorted = sortHandByValue(hand);
+  const used = new Set();
+  const result = [];
+
+  // Find longest sequence chains greedily
+  const nonTwos = sorted.filter(c => c.rank !== '2');
+  for (let i = 0; i < nonTwos.length; i++) {
+    if (used.has(nonTwos[i].id)) continue;
+    const chain = [nonTwos[i]];
+    for (let j = i + 1; j < nonTwos.length; j++) {
+      if (used.has(nonTwos[j].id)) continue;
+      const last = chain[chain.length - 1];
+      if (rankIndex(nonTwos[j].rank) === rankIndex(last.rank) + 1) {
+        chain.push(nonTwos[j]);
+      }
+    }
+    if (chain.length >= 3) {
+      chain.forEach(c => { used.add(c.id); result.push(c); });
+    }
+  }
+  // Append non-sequence cards sorted by value
+  sorted.forEach(c => { if (!used.has(c.id)) result.push(c); });
+  return result;
+}
+
+function getSortedHand(hand) {
+  if (currentSortMode === 'pairs') return sortHandByPairs(hand);
+  if (currentSortMode === 'sequence') return sortHandBySequence(hand);
+  return sortHandByValue(hand);
+}
+
 function renderHand() {
   const container = getEl('my-hand');
-  const sorted = [...myHand].sort((a, b) => cardValue(a) - cardValue(b));
+  const sorted = getSortedHand(myHand);
   const handIds = new Set(sorted.map(c => c.id));
 
   // Build map of cards currently in DOM (skip ones already animating out)
@@ -604,6 +694,12 @@ function renderHand() {
       container.appendChild(newEl);
     }
   });
+
+  // Re-order DOM to match sort order (without full rebuild)
+  sorted.forEach(card => {
+    const el = container.querySelector(`[data-id="${card.id}"]`);
+    if (el) container.appendChild(el);
+  });
 }
 
 // ─── Card Element ─────────────────────────────────────────────────────────────
@@ -630,7 +726,16 @@ function createCardEl(card, interactive) {
 
 // ─── Card Selection ───────────────────────────────────────────────────────────
 function toggleSelect(cardId) {
-  if (!isMyTurnNow()) return;
+  // Block selection when not our turn — silently ignore
+  if (!isMyTurnNow()) {
+    // Visual feedback: briefly flash the card to indicate "not yet"
+    const el = document.querySelector(`#my-hand [data-id="${cardId}"]`);
+    if (el && !el.classList.contains('not-turn-flash')) {
+      el.classList.add('not-turn-flash');
+      setTimeout(() => el.classList.remove('not-turn-flash'), 400);
+    }
+    return;
+  }
 
   if (selectedIds.has(cardId)) {
     selectedIds.delete(cardId);
@@ -665,12 +770,28 @@ function pass() {
   });
 }
 
+// Pass Next Turn: schedules a pass for the NEXT turn you would have
+function passNextTurn() {
+  if (!isMyTurnNow() || passNextUsed) return;
+  passNextUsed = true;
+  updateActionButtons();
+  showToast('⏭️ Pass Next Turn activated — you\'ll skip your next turn', '');
+  const btn = getEl('btn-pass-next');
+  if (btn) {
+    btn.disabled = true;
+    btn.classList.add('pass-next-used');
+    btn.title = 'Already activated';
+  }
+}
+
 function updateActionButtons() {
   if (isSpectator) {
     getEl('btn-pass').disabled = true;
     getEl('btn-play').disabled = true;
     const btnSuggest = getEl('btn-suggest');
     if (btnSuggest) btnSuggest.disabled = true;
+    const btnPassNext = getEl('btn-pass-next');
+    if (btnPassNext) btnPassNext.disabled = true;
     return;
   }
 
@@ -679,8 +800,45 @@ function updateActionButtons() {
   const hasTable = table && table.cards && table.cards.length > 0;
   const hasSelection = selectedIds.size > 0;
 
+  // Pass button: only when it's my turn AND there's something on the table
   getEl('btn-pass').disabled = !isMyTurn || !hasTable;
-  getEl('btn-play').disabled = !isMyTurn || !hasSelection;
+
+  // Play button: only when it's my turn, has selection, AND selection is a valid combo
+  // that can beat the table (or table is empty = any valid combo is fine)
+  let playEnabled = false;
+  if (isMyTurn && hasSelection) {
+    const selected = myHand.filter(c => selectedIds.has(c.id));
+    const combo = getComboType(selected);
+    if (combo) {
+      if (!hasTable) {
+        // Empty table: any valid combo can play (but first round needs 3♠)
+        if (gameState && gameState.firstRound && !gameState.table) {
+          playEnabled = selected.some(c => c.rank === '3' && c.suit === 'S');
+        } else {
+          playEnabled = true;
+        }
+      } else {
+        // Must beat the table
+        playEnabled = canBeat(table, combo);
+      }
+    }
+    // Visual feedback on play button
+    const playBtn = getEl('btn-play');
+    if (hasSelection && !playEnabled) {
+      playBtn.classList.add('btn-play-invalid');
+    } else {
+      playBtn.classList.remove('btn-play-invalid');
+    }
+  } else {
+    getEl('btn-play').classList.remove('btn-play-invalid');
+  }
+  getEl('btn-play').disabled = !playEnabled;
+
+  // Pass Next Turn button: only available during my turn, once per trick
+  const btnPassNext = getEl('btn-pass-next');
+  if (btnPassNext) {
+    btnPassNext.disabled = !isMyTurn || passNextUsed;
+  }
 
   // Auto Select Logic
   const btnSuggest = getEl('btn-suggest');
@@ -1129,6 +1287,205 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// ─── Chat System ─────────────────────────────────────────────────────────────
+let chatOpen = false;
+let chatUnreadCount = 0;
+
+function initChat() {
+  const panel = getEl('chat-panel');
+  const toggleBtn = getEl('chat-toggle');
+  const sendBtn = getEl('chat-send');
+  const input = getEl('chat-input');
+  const icon = getEl('chat-toggle-icon');
+  if (!panel || !toggleBtn) return;
+
+  // Toggle open/close
+  toggleBtn.onclick = () => {
+    chatOpen = !chatOpen;
+    panel.classList.toggle('open', chatOpen);
+    if (icon) icon.textContent = chatOpen ? '▼' : '▲';
+    if (chatOpen) {
+      chatUnreadCount = 0;
+      const badge = getEl('chat-unread');
+      if (badge) { badge.textContent = ''; badge.classList.remove('visible'); }
+      input && input.focus();
+    }
+  };
+
+  // Send on button
+  if (sendBtn) sendBtn.onclick = sendChatMessage;
+
+  // Send on Enter
+  if (input) {
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); sendChatMessage(); }
+    });
+  }
+}
+
+function sendChatMessage() {
+  const input = getEl('chat-input');
+  if (!input) return;
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+
+  const saved = (() => { try { return JSON.parse(localStorage.getItem('tl_room') || '{}'); } catch { return {}; } })();
+  socket.emit('chat-message', { code: myCode, text });
+}
+
+function appendChatMessage({ from, fromId, text, ts }) {
+  const msgs = getEl('chat-messages');
+  if (!msgs) return;
+
+  const isMe = fromId === myId || fromId === socket.id;
+  const time = ts ? new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+
+  const row = document.createElement('div');
+  row.className = 'chat-msg' + (isMe ? ' is-me' : '');
+  row.innerHTML = `<span class="chat-name">${escapeHtml(from)}</span>${escapeHtml(text)}${time ? `<span class="chat-time">${time}</span>` : ''}`;
+  msgs.appendChild(row);
+  msgs.scrollTop = msgs.scrollHeight;
+
+  if (!chatOpen) {
+    chatUnreadCount++;
+    const badge = getEl('chat-unread');
+    if (badge) {
+      badge.textContent = chatUnreadCount > 9 ? '9+' : String(chatUnreadCount);
+      badge.classList.add('visible');
+    }
+  }
+}
+
+socket.on('chat-message', (data) => {
+  appendChatMessage(data);
+});
+
+// ─── Throwables System ────────────────────────────────────────────────────────
+let throwTarget = null; // player id to throw at
+
+function initThrowables() {
+  const toggleBtn = getEl('throw-bar-toggle');
+  const bar = getEl('throw-bar');
+  const grid = getEl('throw-items-grid');
+  if (!toggleBtn || !bar || !grid) return;
+
+  // Toggle throw bar
+  toggleBtn.onclick = () => {
+    const isOpen = bar.classList.contains('open');
+    if (isOpen) {
+      bar.classList.remove('open');
+      toggleBtn.classList.remove('open');
+    } else {
+      bar.classList.add('open');
+      toggleBtn.classList.add('open');
+      refreshThrowTargets();
+    }
+  };
+
+  // Populate items grid from FX.THROWABLES
+  const throwables = (window.FX && window.FX.THROWABLES) ? window.FX.THROWABLES : {
+    tomato: '🍅', brick: '🧱', water: '💦', kiss: '😘',
+    rose: '🌹', money: '💸', lightning: '⚡', poop: '💩'
+  };
+
+  Object.entries(throwables).forEach(([key, val]) => {
+    const emoji = typeof val === 'object' ? val.emoji : val;
+    const btn = document.createElement('button');
+    btn.className = 'throw-item-btn';
+    btn.title = key;
+    btn.textContent = emoji;
+    btn.dataset.item = key;
+    btn.onclick = () => throwItemAtTarget(key, emoji, btn);
+    grid.appendChild(btn);
+  });
+}
+
+function refreshThrowTargets() {
+  const container = getEl('throw-targets');
+  if (!container || !roomData) return;
+  container.innerHTML = '';
+
+  const others = (roomData.players || []).filter(p => p.id !== myId);
+  if (!others.length) {
+    container.innerHTML = '<span style="color:rgba(232,245,233,0.4);font-size:0.75rem;">No other players</span>';
+    return;
+  }
+
+  others.forEach(p => {
+    const btn = document.createElement('button');
+    btn.className = 'throw-target-btn' + (throwTarget === p.id ? ' selected' : '');
+    btn.textContent = p.name;
+    btn.dataset.id = p.id;
+    btn.onclick = () => {
+      throwTarget = p.id;
+      document.querySelectorAll('.throw-target-btn').forEach(b => b.classList.remove('selected'));
+      btn.classList.add('selected');
+    };
+    container.appendChild(btn);
+  });
+
+  // Auto-select first if no target
+  if (!throwTarget && others.length) {
+    throwTarget = others[0].id;
+    container.firstChild && container.firstChild.classList.add('selected');
+  }
+}
+
+function throwItemAtTarget(itemKey, emoji, btnEl) {
+  if (!throwTarget) {
+    showToast('⚠️ Select who to throw at first!', '');
+    return;
+  }
+  if (!roomData) return;
+  const toPlayer = (roomData.players || []).find(p => p.id === throwTarget);
+  if (!toPlayer) return;
+
+  // Button bounce feedback
+  if (btnEl) {
+    btnEl.classList.add('item-thrown');
+    setTimeout(() => btnEl.classList.remove('item-thrown'), 400);
+  }
+
+  socket.emit('throw-item', { code: myCode, item: itemKey, toId: throwTarget });
+}
+
+function getPlayerZoneCenter(playerId) {
+  // Find which zone this player occupies and return center {x, y}
+  if (!roomData) return null;
+  const players = (roomData.players || []).filter(p => !p.spectator);
+  const myIndex = players.findIndex(p => p.id === myId);
+  if (myIndex < 0) return null;
+  const relIndex = ((players.findIndex(p => p.id === playerId) - myIndex) + players.length) % players.length;
+
+  const zoneIds = ['my-hand', 'opponent-left', 'opponent-top', 'opponent-right'];
+  const order = [0, 1, 2, 3]; // me=0, then CW: left, top, right
+  const zoneId = zoneIds[relIndex] || 'opponent-top';
+  const el = getEl(zoneId);
+  if (!el) return null;
+  const rect = el.getBoundingClientRect();
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+}
+
+socket.on('throw-item', (data) => {
+  const { item, fromId, fromName, toId, toName } = data;
+
+  // Show toast for everyone
+  const throwDef = (window.FX && window.FX.THROWABLES) ? window.FX.THROWABLES[item] : null;
+  const emoji   = throwDef ? throwDef.emoji : '🎁';
+  const label   = throwDef ? throwDef.label : item;
+  showToast(`${emoji} ${escapeHtml(fromName)}: ${label} → ${escapeHtml(toName)}!`, '');
+
+  // Animate (throwItem internally calls spawnImpact via animationend — no double-fire)
+  if (window.FX && window.FX.throwItem) {
+    const fromPos = getPlayerZoneCenter(fromId);
+    const toPos   = getPlayerZoneCenter(toId);
+    if (fromPos && toPos) {
+      window.FX.throwItem(item, fromPos, toPos);
+    }
+  }
+});
+
 // ─── Button Wires & Keyboard Shortcuts ────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
   getEl('btn-play').onclick = playCards;
@@ -1136,8 +1493,25 @@ document.addEventListener('DOMContentLoaded', () => {
   const suggestBtn = getEl('btn-suggest');
   if (suggestBtn) suggestBtn.onclick = autoSelect;
 
+  const passNextBtn = getEl('btn-pass-next');
+  if (passNextBtn) passNextBtn.onclick = passNextTurn;
+
   getEl('btn-log').onclick = () => logPanelOpen ? closeLogPanel() : openLogPanel();
   getEl('btn-log-close').onclick = closeLogPanel;
+
+  // Sort bar
+  document.querySelectorAll('.sort-btn').forEach(btn => {
+    btn.onclick = () => {
+      document.querySelectorAll('.sort-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      currentSortMode = btn.dataset.sort;
+      renderHand();
+    };
+  });
+
+  // Init chat & throwables
+  initChat();
+  initThrowables();
 
   document.addEventListener('keydown', (e) => {
     // Ignore when typing in an input field

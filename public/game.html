@@ -127,6 +127,7 @@
         <!-- Action buttons -->
         <div class="action-bar" id="action-bar">
           <button id="btn-pass" class="action-btn btn-pass" disabled>PASS</button>
+          <button id="btn-pass-next" class="action-btn btn-pass-next" disabled title="Pass Next Turn (once per trick) — skip your next upcoming turn">⏭️</button>
           <div class="action-center">
             <div class="my-info">
               <span id="my-chips" class="my-chips">💰 0</span>
@@ -143,6 +144,14 @@
 
         <!-- My hand -->
         <div id="my-hand" class="my-hand"></div>
+
+        <!-- Sort controls -->
+        <div id="sort-bar" class="sort-bar">
+          <span class="sort-label">Sort:</span>
+          <button class="sort-btn active" data-sort="value" title="Sort by card value (small → large)">🔢 Value</button>
+          <button class="sort-btn" data-sort="pairs" title="Group into pairs & sequences">♟ Pairs</button>
+          <button class="sort-btn" data-sort="sequence" title="Group into sequences">🎯 Seq</button>
+        </div>
 
       </div><!-- /player-section -->
 
@@ -179,6 +188,30 @@
       <button id="overlay-btn" class="btn-overlay">Continue</button>
     </div>
   </div>
+
+  <!-- Chat Panel -->
+  <div id="chat-panel" class="chat-panel">
+    <div class="chat-header" id="chat-toggle">
+      <div class="chat-header-title">
+        💬 Chat
+        <span id="chat-unread" class="chat-unread-badge"></span>
+      </div>
+      <span class="chat-toggle-icon" id="chat-toggle-icon">▲</span>
+    </div>
+    <div id="chat-messages" class="chat-messages"></div>
+    <div class="chat-input-row">
+      <input type="text" id="chat-input" class="chat-input" placeholder="Nhắn tin..." maxlength="200" autocomplete="off" />
+      <button id="chat-send" class="chat-send-btn" title="Send">➤</button>
+    </div>
+  </div>
+
+  <!-- Throwable Items Bar -->
+  <div id="throw-bar">
+    <div class="throw-bar-header">🎯 Ném đồ vào ai?</div>
+    <div id="throw-targets" class="throw-target-row"></div>
+    <div class="throw-items-grid" id="throw-items-grid"></div>
+  </div>
+  <button id="throw-bar-toggle" class="throw-bar-toggle" title="Ném đồ vật 🎯">🎯</button>
 
   <!-- Toast container -->
   <div id="toasts" class="toasts"></div>

@@ -168,15 +168,22 @@ getEl('btn-leave-lobby').onclick = () => {
   showOnly('screen-name');
 };
 
+function buildRoomUrl(code) {
+  const port = window.location.port;
+  const host = window.location.hostname + (port && port !== '80' && port !== '443' ? `:${port}` : '');
+  return `${window.location.protocol}//${host}/?room=${code}`;
+}
+
 getEl('btn-copy-url').onclick = async () => {
-  const url = `${window.location.protocol}//${window.location.hostname}:${window.location.port}/?room=${currentRoom.code}`;
+  const url = buildRoomUrl(currentRoom.code);
   try {
     await navigator.clipboard.writeText(url);
     const btn = getEl('btn-copy-url');
     btn.textContent = '✅ Copied!';
     setTimeout(() => { btn.textContent = '📋 Copy Link'; }, 2000);
   } catch (err) {
-    console.error('Failed to copy', err);
+    // Fallback: show prompt with the URL
+    prompt('Copy this invite link:', url);
   }
 };
 

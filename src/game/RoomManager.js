@@ -94,6 +94,7 @@ function startGame(room) {
     players.forEach(p => { p.chips -= room.anteAmount; });
 
     room.state = 'playing';
+    room.startedAt = Date.now();
     room.game = {
         hands,
         currentTurn: startingPlayer,
@@ -304,6 +305,7 @@ function settleRound(room) {
     if (gameWinner) room.lastGameComplete = true;
 
     room.state = 'lobby'; // reset to lobby for next round
+    room.startedAt = null;
 
     return { order, pointResults, chipResults, gameWinner, pot };
 }

@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Tiến Lên – Browse Rooms</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/lobby.css" />
+  <style>
+    /* Minimal resets for browse page — uses lobby.css vars */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: radial-gradient(ellipse at center, #1e4620 0%, #0d1f0e 100%) fixed;
+      min-height: 100vh;
+      color: #e8f5e9;
+      font-family: 'DM Sans', sans-serif;
+      overscroll-behavior: none;
+    }
+    .browse-hud {
+      position: sticky; top: 0;
+      background: rgba(0,0,0,0.65);
+      backdrop-filter: blur(14px);
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+      padding: 12px 20px;
+      display: flex; align-items: center; justify-content: space-between;
+      z-index: 10;
+    }
+    .browse-title {
+      font-family: 'Playfair Display', serif;
+      font-size: 1.25rem; font-weight: 700;
+      display: flex; align-items: center; gap: 10px;
+    }
+    .browse-back-btn {
+      padding: 7px 16px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 100px; color: #e8f5e9;
+      font-size: 0.82rem; cursor: pointer;
+      transition: background 0.15s; text-decoration: none;
+    }
+    .browse-back-btn:hover { background: rgba(255,255,255,0.12); }
+    .browse-content { padding: 20px; max-width: 780px; margin: 0 auto; }
+    .browse-stats {
+      font-size: 0.8rem; color: rgba(232,245,233,0.5);
+      margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 8px;
+    }
+    .browse-refresh-btn {
+      padding: 5px 12px;
+      background: rgba(74,222,128,0.1); border: 1px solid rgba(74,222,128,0.3);
+      border-radius: 100px; color: #4ade80; font-size: 0.75rem; cursor: pointer;
+      transition: background 0.15s; display: flex; align-items: center; gap: 5px;
+      touch-action: manipulation;
+    }
+    .browse-refresh-btn:hover { background: rgba(74,222,128,0.2); }
+    .browse-refresh-btn.spinning { animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .room-cards { display: flex; flex-direction: column; gap: 10px; }
+    .room-card {
+      background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 14px; padding: 16px; display: flex;
+      align-items: flex-start; gap: 14px; transition: background 0.15s;
+      animation: fadeIn 0.3s ease;
+    }
+    @keyframes fadeIn { from { opacity:0; transform: translateY(6px); } to { opacity:1; transform: none; } }
+    .room-card:hover { background: rgba(255,255,255,0.07); }
+    .room-card-code {
+      font-size: 1.5rem; font-weight: 900; color: #4ade80;
+      letter-spacing: 4px; font-family: 'Courier New', monospace;
+      flex-shrink: 0; min-width: 76px; padding-top: 2px;
+    }
+    .room-card-info { flex: 1; min-width: 0; }
+    .room-card-row {
+      display: flex; align-items: center; gap: 8px; font-size: 0.78rem;
+      color: rgba(232,245,233,0.5); flex-wrap: wrap; margin-top: 6px;
+    }
+    .room-card-row span { display: flex; align-items: center; gap: 3px; }
+    .room-status-badge {
+      font-size: 0.62rem; font-weight: 700; padding: 2px 8px;
+      border-radius: 6px; text-transform: uppercase; letter-spacing: 0.5px;
+    }
+    .badge-lobby   { background: rgba(74,222,128,0.15); color: #4ade80; border: 1px solid rgba(74,222,128,0.3); }
+    .badge-playing { background: rgba(245,200,66,0.15); color: #f5c842; border: 1px solid rgba(245,200,66,0.3); }
+    .room-card-players { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
+    .room-player-chip {
+      font-size: 0.68rem; padding: 2px 9px;
+      border-radius: 100px; background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.1); color: #e8f5e9;
+    }
+    .room-player-chip.is-bot { color: #a5b4fc; border-color: rgba(124,106,247,0.3); }
+    .room-duration {
+      font-size: 0.72rem; color: #f5c842; font-weight: 600;
+    }
+    .room-card-actions {
+      flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; align-items: flex-end;
+    }
+    .btn-join-room {
+      padding: 9px 20px;
+      background: linear-gradient(135deg, #4ade80, #5a49e8);
+      color: #fff; border: none; border-radius: 100px;
+      font-size: 0.82rem; font-weight: 700; cursor: pointer;
+      transition: opacity 0.15s; white-space: nowrap;
+      touch-action: manipulation;
+    }
+    .btn-join-room:hover { opacity: 0.85; }
+    .btn-spectate-room {
+      padding: 6px 14px;
+      background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 100px; color: rgba(232,245,233,0.5);
+      font-size: 0.75rem; cursor: pointer; transition: background 0.15s;
+      white-space: nowrap; touch-action: manipulation;
+    }
+    .btn-spectate-room:hover { background: rgba(255,255,255,0.1); color: #e8f5e9; }
+    .browse-empty {
+      text-align: center; padding: 80px 20px; color: rgba(232,245,233,0.4);
+    }
+    .browse-empty-icon { font-size: 3.5rem; margin-bottom: 16px; }
+    .browse-empty-title { font-size: 1.1rem; font-weight: 600; margin-bottom: 8px; }
+    .browse-empty-sub { font-size: 0.85rem; }
+    .auto-refresh-hint { font-size: 0.72rem; color: rgba(232,245,233,0.3); }
+  </style>
+</head>
+<body>
+  <div class="browse-hud">
+    <div class="browse-title">🃏 Browse Rooms</div>
+    <a href="/" class="browse-back-btn">← Back to Lobby</a>
+  </div>
+
+  <div class="browse-content">
+    <div class="browse-stats">
+      <span id="room-count">Loading…</span>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span class="auto-refresh-hint" id="refresh-hint">Auto-refreshes every 5s</span>
+        <button class="browse-refresh-btn" id="btn-refresh" onclick="loadRooms()">
+          <span id="refresh-icon">↻</span> Refresh
+        </button>
+      </div>
+    </div>
+    <div id="room-cards" class="room-cards"></div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    let playerName = '';
+    let refreshInterval = null;
+
+    // Read saved name
+    try {
+      const saved = JSON.parse(localStorage.getItem('tl_state') || '{}');
+      playerName = saved.name || '';
+    } catch {}
+
+    function formatDuration(ms) {
+      if (!ms) return null;
+      const secs = Math.floor(ms / 1000);
+      if (secs < 60) return `${secs}s`;
+      const mins = Math.floor(secs / 60);
+      const s = secs % 60;
+      return `${mins}m ${s}s`;
+    }
+
+    function loadRooms() {
+      const icon = document.getElementById('refresh-icon');
+      if (icon) icon.style.animation = 'spin 0.8s linear infinite';
+
+      socket.emit('list-rooms', (res) => {
+        if (icon) icon.style.animation = '';
+
+        const container = document.getElementById('room-cards');
+        const countEl = document.getElementById('room-count');
+
+        if (!res || !res.rooms) {
+          countEl.textContent = 'Could not load rooms';
+          return;
+        }
+
+        const rooms = res.rooms;
+        countEl.textContent = `${rooms.length} room${rooms.length !== 1 ? 's' : ''} active`;
+
+        if (rooms.length === 0) {
+          container.innerHTML = `
+            <div class="browse-empty">
+              <div class="browse-empty-icon">🎴</div>
+              <div class="browse-empty-title">No rooms yet</div>
+              <div class="browse-empty-sub">Create a room from the lobby to get started!</div>
+            </div>
+          `;
+          return;
+        }
+
+        container.innerHTML = '';
+        rooms.forEach(room => {
+          const isPlaying = room.state === 'playing';
+          const humanPlayers = room.players.filter(p => !p.isBot && !p.spectator);
+          const bots = room.players.filter(p => p.isBot);
+          const spectators = room.players.filter(p => p.spectator);
+          const isFull = room.playerCount >= room.maxPlayers;
+          const duration = room.startedAt ? formatDuration(Date.now() - room.startedAt) : null;
+
+          const card = document.createElement('div');
+          card.className = 'room-card';
+          card.innerHTML = `
+            <div class="room-card-code">${escHtml(room.code)}</div>
+            <div class="room-card-info">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="room-status-badge ${isPlaying ? 'badge-playing' : 'badge-lobby'}">
+                  ${isPlaying ? '🎮 Playing' : '⏳ Lobby'}
+                </span>
+                ${duration ? `<span class="room-duration">⏱ ${duration}</span>` : ''}
+              </div>
+              <div class="room-card-row">
+                <span>👥 ${room.playerCount}/${room.maxPlayers} players</span>
+                ${room.botCount > 0 ? `<span>🤖 ${room.botCount} bot${room.botCount > 1 ? 's' : ''}</span>` : ''}
+                <span>💰 Ante: ${room.anteAmount.toLocaleString()}</span>
+                <span>🪙 Start: ${room.startingChips.toLocaleString()}</span>
+                ${spectators.length > 0 ? `<span>👁 ${spectators.length} watching</span>` : ''}
+              </div>
+              <div class="room-card-players">
+                ${humanPlayers.map(p => `<span class="room-player-chip">${escHtml(p.name)}</span>`).join('')}
+                ${bots.map(p => `<span class="room-player-chip is-bot">${escHtml(p.name)}</span>`).join('')}
+              </div>
+            </div>
+            <div class="room-card-actions">
+              ${!isPlaying && !isFull
+                ? `<button class="btn-join-room" onclick="joinRoom('${room.code}', false)">Join</button>`
+                : `<button class="btn-join-room" style="opacity:0.4;cursor:default;" disabled>${isFull ? 'Full' : 'Join'}</button>`}
+              ${isPlaying
+                ? `<button class="btn-spectate-room" onclick="joinRoom('${room.code}', true)">👁 Watch</button>`
+                : ''}
+            </div>
+          `;
+          container.appendChild(card);
+        });
+      });
+    }
+
+    function joinRoom(code, spectate) {
+      let name = playerName;
+      if (!name) {
+        name = prompt('Enter your name to join:');
+        if (!name || !name.trim()) return;
+        name = name.trim();
+        playerName = name;
+      }
+
+      const event = spectate ? 'join-room' : 'join-room';
+      socket.emit('join-room', { code, name }, (res) => {
+        if (res.error) { alert(res.error); return; }
+        // Save state
+        localStorage.setItem('tl_state', JSON.stringify({ name, roomCode: code }));
+        if (res.spectator || spectate) {
+          localStorage.setItem('tl_room', JSON.stringify({ code, name, hand: [], myId: null }));
+          window.location.href = '/game.html';
+        } else {
+          window.location.href = '/';
+        }
+      });
+    }
+
+    function escHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    // Initial load
+    loadRooms();
+
+    // Auto-refresh every 5s
+    refreshInterval = setInterval(loadRooms, 5000);
+  </script>
+</body>
+</html>

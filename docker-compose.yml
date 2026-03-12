@@ -1,0 +1,14 @@
+version: '3.8'
+services:
+  thirteen-card-game:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=development
+    volumes:
+      - .:/app
+    command: ["node", "server.js"]
+    restart: unless-stopped

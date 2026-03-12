@@ -475,6 +475,52 @@ function setupSocketHandlers(io) {
             cb({ ok: true });
         });
 
+        // Chat message
+        socket.on('chat-message', ({ code, text }, cb = () => { }) => {
+            const room = getRoom(code);
+            if (!room) return cb({ error: 'Room not found' });
+            const player = room.players.find(p => p.id === socket.id);
+            if (!player) return cb({ error: 'Not in room' });
+            const msg = String(text || '').trim().slice(0, 200);
+            if (!msg) return cb({ error: 'Empty message' });
+            io.to(code).emit('chat-message', {
+                id: Date.now() + Math.random(),
+                from: player.name,
+                fromId: player.id,
+                text: msg,
+                ts: Date.now(),
+            });
+            cb({ ok: true });
+        });
+
+        // Throwable item
+        socket.on('throw-item', ({ code, item, toId }, cb = () => { }) => {
+            const room = getRoom(code);
+            if (!room) return cb({ error: 'Room not found' });
+            const from = room.players.find(p => p.id === socket.id);
+            const to   = room.players.find(p => p.id === toId);
+            if (!from || !to) return cb({ error: 'Invalid player' });
+            io.to(code).emit('throw-item', { item, fromId: socket.id, fromName: from.name, toId, toName: to.name });
+            cb({ ok: true });
+        });
+
+        // Room browser
+        socket.on('list-rooms', (cb = () => { }) => {
+            const rooms = getAllRooms();
+            const list = Object.values(rooms).map(r => ({
+                code: r.code,
+                state: r.state,
+                playerCount: r.players.filter(p => !p.spectator && !p.isBot).length,
+                botCount: r.players.filter(p => p.isBot).length,
+                maxPlayers: 4,
+                players: r.players.map(p => ({ name: p.name, isBot: p.isBot, spectator: p.spectator })),
+                anteAmount: r.anteAmount,
+                startingChips: r.startingChips,
+                startedAt: r.startedAt || null,
+            }));
+            cb({ ok: true, rooms: list });
+        });
+
         socket.on('leave-room', ({ code }, cb = () => { }) => {
             const room = getRoom(code);
             if (!room) return cb({ error: 'Room not found' });
